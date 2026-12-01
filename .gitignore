@@ -1,0 +1,15 @@
+# binaries
+/file-drop-watcher
+/file-drop-watcher.exe
+*.exe
+*.test
+*.out
+/bin/
+
+# runtime folders
+quarantine/
+accepted/
+alerts.log
+.demo_tmp/
+demo-output.txt
+__pycache__/

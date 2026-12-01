@@ -1,5 +1,7 @@
 # file-drop-watcher
 
+[![ci](https://github.com/andrew-myers-collab/file-drop-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-myers-collab/file-drop-watcher/actions/workflows/ci.yml)
+
 Machines write output files (CSV, JSON, XML) into shared folders, and one bad file can break a downstream load. `file-drop-watcher` polls a folder, checks each file name and content against a rules file, moves good files to `accepted/`, moves bad files to `quarantine/` with a reason file, and writes one alert line per problem. It uses only the Go standard library.
 
 ## Quick start
@@ -64,7 +66,7 @@ Each quarantined file gets `quarantine/<file>.reason.json` with the file name, S
 
 ## Sample output
 
-Not captured from a run. The build machine blocks execution of freshly compiled Go programs, so the author could not run the demo. This block shows the output that `samples/expected.json` defines. The demo check on CI compares real output with it, and the CI log is the real result once CI has run.
+Captured from the GitHub Actions workflow (Linux job, `sh tools/demo.sh`). The build machine blocks execution of freshly compiled Go programs, so the demo and `go test` run on CI. The demo check on CI compares this output with `samples/expected.json`.
 
 ```
 scanned 29, accepted 12, quarantined 17, skipped 0
@@ -90,7 +92,7 @@ exit code: 1
 
 ## Tests
 
-`go build ./...`, `go vet ./...` and `gofmt -l .` ran locally and passed. `go test` did not run on the build machine, because Windows blocked the test executables ("Access is denied"). `go test` runs only on CI (`.github/workflows/ci.yml`). No CI result exists yet. Regenerate the sample data with `python tools/gen_samples.py` (seeded, standard library).
+`go build ./...`, `go vet ./...` and `gofmt -l .` ran locally and passed. `go test` did not run on the build machine, because Windows blocked the test executables ("Access is denied"). `go test` runs only on CI (`.github/workflows/ci.yml`). The workflow passed on Linux and Windows: all four packages `ok`, race detector clean on Linux. Regenerate the sample data with `python tools/gen_samples.py` (seeded, standard library).
 
 ## Design notes
 

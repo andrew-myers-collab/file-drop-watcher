@@ -1,12 +1,14 @@
 """Write synthetic sample data: samples/rules.json, samples/drop/, samples/expected.json.
 
 Run: python tools/gen_samples.py
+     python tools/gen_samples.py --v2   (only samples/drop_v2/, rules_v2.json, expected_v2.json)
 All data is synthetic. The random seed is 2026, so the output is the same each time.
 """
 import hashlib
 import json
 import random
 import shutil
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -86,6 +88,54 @@ def xml_body(machine, when, value=None, root="Report", drop=None):
 
 def day(d, h, m=0):
     return datetime(2026, 11, d, h, m, 0, tzinfo=timezone.utc)
+
+
+def write_v2():
+    """Write samples/drop_v2/, samples/rules_v2.json and samples/expected_v2.json.
+
+    The files show the Round 1 features: byte order mark, Latin-1 and
+    windows-1252 XML, and sub-folders (scan with --recursive). No random values.
+    """
+    drop = SAMPLES / "drop_v2"
+    rules = json.loads(json.dumps(RULES))  # deep copy
+    rules["allow_bom"] = True
+    rules["xml"]["encodings"] = ["ISO-8859-1", "windows-1252"]
+    bom = b"\xef\xbb\xbf"
+
+    def fixed_csv(when):
+        return (CSV_HEADER + f"{iso(when)},21.5,3,run\n{iso(when + timedelta(minutes=1))},22.0,4,idle\n").encode()
+
+    def xml8(enc, machine, note):
+        head = f'<?xml version="1.0" encoding="{enc}"?>\n<Report>\n  <Machine>{machine}</Machine>\n  <Value>12.50</Value>\n'
+        return head.encode("ascii") + b"  <Note>" + note + b"</Note>\n</Report>\n"
+
+    v2 = {
+        name("LTH01", day(14, 8), 201): bom + fixed_csv(day(14, 8)),  # BOM: accepted with allow_bom
+        name("MIL02", day(14, 9), 202, "json"): bom
+        + (json.dumps({"machine": "MIL02", "ts": iso(day(14, 9)), "value": 7.25}) + "\n").encode(),  # BOM
+        name("PRS03", day(14, 10), 203, "xml"): xml8("ISO-8859-1", "PRS03", b"caf\xe9 break"),  # Latin-1
+        name("LTH01", day(14, 11), 204, "xml"): xml8("windows-1252", "LTH01", b"cost 5 \x80"),  # euro sign
+        name("MIL02", day(14, 12), 205, "xml"): xml8("windows-1252", "MIL02", b"bad \x81 byte"),  # XML001
+        name("PRS03", day(14, 13), 206, "xml"): xml8("KOI8-R", "PRS03", b"plain"),  # XML001: not in the list
+        "line1/" + name("MIL02", day(14, 14), 207): fixed_csv(day(14, 14)),  # sub-folder: accepted
+        "line2/" + name("LTH01", day(14, 15), 208): fixed_csv(day(14, 14)),  # DUP001 across folders
+        ".archive/" + name("PRS03", day(14, 16), 209): b"",  # dot folder: not scanned
+    }
+    if drop.exists():
+        shutil.rmtree(drop)
+    for fname, body in v2.items():
+        path = drop / fname
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    (SAMPLES / "rules_v2.json").write_text(json.dumps(rules, indent=1) + "\n", newline="\n")
+    expected = {"rules": {"DUP001": 1, "XML001": 2}, "accepted": 5, "quarantined": 3}
+    (SAMPLES / "expected_v2.json").write_text(json.dumps(expected, indent=1) + "\n", newline="\n")
+    print(f"wrote {len(v2)} files to samples/drop_v2")
+
+
+if "--v2" in sys.argv[1:]:
+    write_v2()
+    sys.exit(0)
 
 
 # 12 good files: 6 csv, 3 json, 3 xml

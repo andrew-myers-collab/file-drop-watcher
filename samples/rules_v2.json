@@ -1,0 +1,61 @@
+{
+ "name_pattern": "^[A-Z]{2,4}[0-9]{2}_[0-9]{8}T[0-9]{6}Z_[0-9]{4}\\.(csv|json|xml)$",
+ "max_bytes": 1048576,
+ "max_age_days": 7,
+ "max_future_minutes": 5,
+ "csv": {
+  "columns": [
+   {
+    "name": "ts",
+    "type": "datetime"
+   },
+   {
+    "name": "temp_c",
+    "type": "float"
+   },
+   {
+    "name": "count",
+    "type": "int"
+   },
+   {
+    "name": "state",
+    "type": "string"
+   }
+  ],
+  "min_rows": 1
+ },
+ "json": {
+  "fields": [
+   {
+    "name": "machine",
+    "type": "string"
+   },
+   {
+    "name": "ts",
+    "type": "datetime"
+   },
+   {
+    "name": "value",
+    "type": "float"
+   }
+  ]
+ },
+ "xml": {
+  "root": "Report",
+  "fields": [
+   {
+    "name": "Machine",
+    "type": "string"
+   },
+   {
+    "name": "Value",
+    "type": "float"
+   }
+  ],
+  "encodings": [
+   "ISO-8859-1",
+   "windows-1252"
+  ]
+ },
+ "allow_bom": true
+}

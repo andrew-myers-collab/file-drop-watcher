@@ -33,7 +33,14 @@ jobs:
         run: |
           sh tools/demo.sh 2>&1 | tee demo-output.txt
           python tools/check_demo.py demo-output.txt
+      - name: Demo v2
+        shell: bash
+        run: |
+          sh tools/demo.sh --v2 2>&1 | tee demo-output-v2.txt
+          python tools/check_demo.py --v2 demo-output-v2.txt
       - uses: actions/upload-artifact@v4
         with:
           name: demo-output-${{ matrix.os }}
-          path: demo-output.txt
+          path: |
+            demo-output.txt
+            demo-output-v2.txt

@@ -1,6 +1,7 @@
 """Compare demo output with samples/expected.json.
 
 Run: python tools/check_demo.py demo-output.txt
+     python tools/check_demo.py --v2 demo-output-v2.txt   (compares with samples/expected_v2.json)
 """
 import json
 import re
@@ -8,8 +9,11 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-expected = json.loads((root / "samples" / "expected.json").read_text())
-text = Path(sys.argv[1]).read_text()
+args = sys.argv[1:]
+expected_name = "expected_v2.json" if "--v2" in args else "expected.json"
+args = [a for a in args if a != "--v2"]
+expected = json.loads((root / "samples" / expected_name).read_text())
+text = Path(args[0]).read_text()
 
 m = re.search(r"scanned (\d+), accepted (\d+), quarantined (\d+), skipped (\d+)", text)
 if not m:

@@ -1,0 +1,8 @@
+{
+ "rules": {
+  "DUP001": 1,
+  "XML001": 2
+ },
+ "accepted": 5,
+ "quarantined": 3
+}

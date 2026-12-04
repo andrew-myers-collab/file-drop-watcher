@@ -117,3 +117,7 @@ exit code: 1
 - W3C XML 1.0, fifth edition (2008). The tool checks well-formedness only.
 
 All data is synthetic.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

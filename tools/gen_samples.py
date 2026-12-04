@@ -17,7 +17,7 @@ rng = random.Random(2026)
 
 RULES = {
     "name_pattern": r"^[A-Z]{2,4}[0-9]{2}_[0-9]{8}T[0-9]{6}Z_[0-9]{4}\.(csv|json|xml)$",
-    "max_bytes": 1048576,
+    "max_bytes": 4096,
     "max_age_days": 7,
     "max_future_minutes": 5,
     "csv": {
@@ -116,13 +116,13 @@ plant("PRS03", day(14, 11), 101, b"")  # FILE001
 big_rows = []
 size = len(CSV_HEADER)
 n = 0
-while size < 1_100_000 - 100:  # build from valid rows, then pad the last row
+while size < 5_000 - 100:  # build from valid rows, then pad the last row
     line = f"{iso(day(14, 12) + timedelta(seconds=n))},{rng.uniform(18, 95):.1f},{rng.randint(0, 40)},run\n"
     big_rows.append(line)
     size += len(line)
     n += 1
 last_prefix = f"{iso(day(14, 12) + timedelta(seconds=n))},50.0,1,"
-pad = 1_100_000 - size - len(last_prefix) - 1
+pad = 5_000 - size - len(last_prefix) - 1
 big_rows.append(last_prefix + "x" * pad + "\n")
 plant("PRS03", day(14, 12), 102, (CSV_HEADER + "".join(big_rows)).encode())  # FILE002
 files["bad name.csv"] = csv_body(day(14, 13))  # NAME001

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 )
 
 // Field is one named, typed value (a CSV column, a JSON field or an XML child).
@@ -29,6 +30,10 @@ type JSON struct {
 type XML struct {
 	Root   string  `json:"root"`
 	Fields []Field `json:"fields"`
+
+	// Encodings lists the non-UTF-8 encodings an XML file may declare.
+	// Empty means UTF-8 only.
+	Encodings []string `json:"encodings"`
 }
 
 // Rules is the parsed rules file.
@@ -40,6 +45,9 @@ type Rules struct {
 	CSV              CSV    `json:"csv"`
 	JSON             JSON   `json:"json"`
 	XML              XML    `json:"xml"`
+
+	// AllowBOM removes one UTF-8 byte order mark before the content checks.
+	AllowBOM bool `json:"allow_bom"`
 
 	// NameRE is the compiled name_pattern.
 	NameRE *regexp.Regexp `json:"-"`
@@ -87,5 +95,15 @@ func Parse(data []byte) (*Rules, error) {
 			}
 		}
 	}
+	for _, e := range r.XML.Encodings {
+		if !SupportedEncoding(e) {
+			return nil, fmt.Errorf("rules: xml.encodings has unsupported name %q (use ISO-8859-1 or windows-1252)", e)
+		}
+	}
 	return &r, nil
+}
+
+// SupportedEncoding reports if name is ISO-8859-1 or windows-1252, compared without case.
+func SupportedEncoding(name string) bool {
+	return strings.EqualFold(name, "ISO-8859-1") || strings.EqualFold(name, "windows-1252")
 }

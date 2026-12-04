@@ -1,0 +1,2 @@
+# The v2 samples hold exact bytes (BOM, Latin-1, windows-1252). Git must not change them.
+samples/drop_v2/** binary

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,6 +42,16 @@ type Options struct {
 	// Prev selects watch mode when it is not nil. A file is stable when its
 	// state equals the state in Prev. Scan refills Prev with the files it skipped.
 	Prev map[string]FileState
+
+	// Recursive also scans sub-folders. It skips accepted/, quarantine/,
+	// folders whose name starts with "." and symbolic links.
+	Recursive bool
+
+	// Webhook gets one POST after a pass that quarantines a file. Nil sends nothing.
+	Webhook *Webhook
+
+	// Errw gets the webhook error line. Nil means os.Stderr.
+	Errw io.Writer
 }
 
 // Summary holds the counts of one pass.
@@ -90,7 +101,8 @@ type sidecar struct {
 	Failures []check.Failure `json:"failures"`
 }
 
-// Scan runs one pass over the top-level files in o.Dir.
+// Scan runs one pass over the top-level files in o.Dir (all sub-folders too when o.Recursive is set).
+// File names are paths relative to o.Dir with "/" separators.
 // It returns the summary and the first file error, if any. A file with an error is skipped.
 func Scan(o Options) (Summary, error) {
 	sum := Summary{Rules: map[string]int{}}
@@ -120,17 +132,18 @@ func Scan(o Options) (Summary, error) {
 		return enc.Encode(logLine{stamp, file, action, rule, msg})
 	}
 
-	names, first, err := listFiles(o.Dir, logPath)
+	names, first, err := listFiles(o.Dir, logPath, o.Recursive)
 	if err != nil {
 		return sum, err
 	}
 	stable := o.findStable(names, first)
 
-	seen, err := hashDir(accDir)
+	seen, err := hashDir(accDir, o.Recursive)
 	if err != nil {
 		return sum, err
 	}
 
+	var hookFails []webhookFailure
 	var firstErr error
 	fail := func(err error) {
 		if firstErr == nil {
@@ -142,7 +155,7 @@ func Scan(o Options) (Summary, error) {
 			sum.Skipped++
 			continue
 		}
-		src := filepath.Join(o.Dir, name)
+		src := filepath.Join(o.Dir, filepath.FromSlash(name))
 		res, err := check.File(o.Rules, src, o.Now, seen)
 		if err != nil {
 			fail(err)
@@ -178,8 +191,22 @@ func Scan(o Options) (Summary, error) {
 			fail(err)
 		}
 		for _, f := range res.Failures {
+			hookFails = append(hookFails, webhookFailure{name, f.Rule, f.Message})
 			sum.Rules[f.Rule]++
 			if err := writeLog(name, "quarantined", f.Rule, f.Message); err != nil {
+				fail(err)
+			}
+		}
+	}
+	// A webhook failure is reported but does not change the result.
+	if o.Webhook != nil && sum.Quarantined > 0 {
+		if err := o.Webhook.send(stamp, o.Dir, sum, hookFails); err != nil {
+			errw := o.Errw
+			if errw == nil {
+				errw = os.Stderr
+			}
+			fmt.Fprintf(errw, "webhook: %v\n", err)
+			if err := writeLog("", "webhook-failed", "", err.Error()); err != nil {
 				fail(err)
 			}
 		}
@@ -211,7 +238,7 @@ func (o Options) findStable(names []string, first map[string]FileState) map[stri
 	}
 	sleep(StableWait)
 	for _, n := range names {
-		fi, err := os.Lstat(filepath.Join(o.Dir, n))
+		fi, err := os.Lstat(filepath.Join(o.Dir, filepath.FromSlash(n)))
 		if err == nil && first[n].same(FileState{fi.Size(), fi.ModTime()}) {
 			stable[n] = true
 		}
@@ -219,36 +246,90 @@ func (o Options) findStable(names []string, first map[string]FileState) map[stri
 	return stable
 }
 
-// listFiles returns the sorted top-level regular file names and their states.
-// It leaves out the log file.
-func listFiles(dir, logPath string) ([]string, map[string]FileState, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, nil, err
-	}
+// listFiles returns the sorted regular file names and their states.
+// It leaves out the log file. With recursive set, it walks the sub-folders
+// in lexical order and returns paths relative to dir with "/" separators.
+func listFiles(dir, logPath string, recursive bool) ([]string, map[string]FileState, error) {
 	absLog, _ := filepath.Abs(logPath)
 	var names []string
 	states := map[string]FileState{}
-	for _, e := range entries {
+	add := func(path, name string, e fs.DirEntry) {
 		if !e.Type().IsRegular() {
-			continue
+			return
 		}
-		if abs, _ := filepath.Abs(filepath.Join(dir, e.Name())); abs == absLog {
-			continue
+		if abs, _ := filepath.Abs(path); abs == absLog {
+			return
 		}
 		fi, err := e.Info()
 		if err != nil {
-			continue
+			return
 		}
-		names = append(names, e.Name())
-		states[e.Name()] = FileState{fi.Size(), fi.ModTime()}
+		names = append(names, name)
+		states[name] = FileState{fi.Size(), fi.ModTime()}
+	}
+	if !recursive {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, e := range entries {
+			add(filepath.Join(dir, e.Name()), e.Name(), e)
+		}
+		return names, states, nil
+	}
+	skip := map[string]bool{
+		filepath.Join(dir, "accepted"):   true,
+		filepath.Join(dir, "quarantine"): true,
+	}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir {
+				return err
+			}
+			return nil // skip an entry that cannot be read
+		}
+		if path == dir {
+			return nil
+		}
+		if e.IsDir() {
+			if skip[path] || strings.HasPrefix(e.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		add(path, filepath.ToSlash(rel), e)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	return names, states, nil
 }
 
-// hashDir returns the content hashes of the files in dir.
-func hashDir(dir string) (map[string]bool, error) {
+// hashDir returns the content hashes of the files in dir (and its sub-folders when recursive is set).
+func hashDir(dir string, recursive bool) (map[string]bool, error) {
 	seen := map[string]bool{}
+	if recursive {
+		err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || !e.Type().IsRegular() {
+				return err
+			}
+			h, err := check.HashFile(path)
+			if err != nil {
+				return err
+			}
+			seen[h] = true
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return seen, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -270,7 +351,7 @@ func hashDir(dir string) (map[string]bool, error) {
 func uniqueName(dir, name string) string {
 	p := name
 	for i := 1; ; i++ {
-		if _, err := os.Lstat(filepath.Join(dir, p)); os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p))); os.IsNotExist(err) {
 			return p
 		}
 		p = fmt.Sprintf("%s.%d", name, i)
@@ -278,8 +359,12 @@ func uniqueName(dir, name string) string {
 }
 
 // move puts src in dir. It tries a rename, then a copy and remove.
+// A name with "/" keeps its sub-folder under dir.
 func move(src, dir, name string) (string, error) {
-	dst := filepath.Join(dir, uniqueName(dir, name))
+	dst := filepath.Join(dir, filepath.FromSlash(uniqueName(dir, name)))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
 	if err := os.Rename(src, dst); err == nil {
 		return dst, nil
 	}

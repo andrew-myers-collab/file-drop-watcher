@@ -39,6 +39,9 @@ const nameTimeLayout = "20060102T150405Z"
 
 var nameTimeRE = regexp.MustCompile(`_([0-9]{8}T[0-9]{6}Z)_`)
 
+// utf8BOM is the UTF-8 byte order mark.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 // File runs all checks on the file at path.
 // seen holds content hashes already known (for DUP001); nil skips DUP001.
 // FILE rules stop the content checks. All other rules run on every file.
@@ -81,13 +84,18 @@ func File(r *rules.Rules, path string, now time.Time, seen map[string]bool) (Res
 		if seen != nil && seen[res.SHA256] {
 			res.Failures = append(res.Failures, Failure{"DUP001", "same content as an earlier file"})
 		}
+		// The hash above uses the raw bytes. The content checks may skip a BOM.
+		content := data
+		if r.AllowBOM {
+			content = bytes.TrimPrefix(data, utf8BOM)
+		}
 		switch ext {
 		case "csv":
-			res.Failures = append(res.Failures, checkCSV(data, r.CSV)...)
+			res.Failures = append(res.Failures, checkCSV(content, r.CSV)...)
 		case "json":
-			res.Failures = append(res.Failures, checkJSON(data, r.JSON)...)
+			res.Failures = append(res.Failures, checkJSON(content, r.JSON)...)
 		case "xml":
-			res.Failures = append(res.Failures, checkXML(data, r.XML)...)
+			res.Failures = append(res.Failures, checkXML(content, r.XML)...)
 		}
 	}
 	sort.SliceStable(res.Failures, func(i, j int) bool { return res.Failures[i].Rule < res.Failures[j].Rule })
@@ -266,6 +274,15 @@ func jsonTypeOK(v any, typ string) bool {
 // checkXML applies XML001 to XML004.
 func checkXML(data []byte, x rules.XML) []Failure {
 	dec := xml.NewDecoder(bytes.NewReader(data))
+	// encErr keeps the charset error, so XML001 shows it without the decoder prefix.
+	var encErr error
+	if len(x.Encodings) > 0 {
+		dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
+			out, err := charsetReader(x.Encodings, label, in)
+			encErr = err
+			return out, err
+		}
+	}
 	depth, roots := 0, 0
 	rootName, cur := "", ""
 	var sb strings.Builder
@@ -276,6 +293,9 @@ func checkXML(data []byte, x rules.XML) []Failure {
 			break
 		}
 		if err != nil {
+			if encErr != nil {
+				return []Failure{{"XML001", encErr.Error()}}
+			}
 			return []Failure{{"XML001", "not well-formed: " + err.Error()}}
 		}
 		switch t := tok.(type) {
